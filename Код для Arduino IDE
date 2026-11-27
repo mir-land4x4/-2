@@ -1,0 +1,135 @@
+#include <ESP8266WiFi.h>
+#include <PubSubClient.h>
+
+// Wi-Fi телефона
+const char* ssid = "Amir's Galaxy A22";
+const char* password = "12345678";
+
+// MQTT
+const char* mqtt_server = "mqtt.eclipseprojects.io";
+const int mqtt_port = 1883;
+
+// Топики
+const char* topic_data = "amir/luxmeter/data";
+const char* topic_command = "amir/luxmeter/command";
+
+// Пины
+const int photoPin = A0;
+const int greenPin = D1;
+const int yellowPin = D2;
+const int redPin = D5;
+
+WiFiClient espClient;
+PubSubClient client(espClient);
+
+int stage = 0;
+int brightness = 255;
+
+// Управление светофором
+void setLights() {
+  digitalWrite(greenPin, LOW);
+  digitalWrite(yellowPin, LOW);
+  digitalWrite(redPin, LOW);
+
+  if (stage == 1) {
+    analogWrite(greenPin, brightness);
+  }
+  else if (stage == 2) {
+    analogWrite(yellowPin, brightness);
+  }
+  else if (stage == 3) {
+    analogWrite(redPin, brightness);
+  }
+}
+
+// Получение команды из Python
+void callback(char* topic, byte* payload, unsigned int length) {
+  String message = "";
+
+  for (unsigned int i = 0; i < length; i++) {
+    message += (char)payload[i];
+  }
+
+  int comma = message.indexOf(',');
+
+  if (comma != -1) {
+    stage = message.substring(0, comma).toInt();
+    brightness = message.substring(comma + 1).toInt();
+    brightness = constrain(brightness, 0, 255);
+    stage = constrain(stage, 0, 3);
+    setLights();
+    Serial.print("Stage: ");
+    Serial.println(stage);
+  }
+}
+
+// Wi-Fi
+void connectWiFi() {
+  WiFi.begin(ssid, password);
+
+  Serial.print("Connecting to Wi-Fi");
+
+  while (WiFi.status() != WL_CONNECTED) {
+    delay(500);
+    Serial.print(".");
+  }
+
+  Serial.println();
+  Serial.println("Wi-Fi connected");
+  Serial.println(WiFi.localIP());
+}
+
+// MQTT
+void reconnect() {
+  while (!client.connected()) {
+    Serial.println("Connecting to MQTT...");
+    if (client.connect("ESP8266_Luxmeter_Amir2026")) {
+      Serial.println("MQTT connected");
+      client.subscribe(topic_command);
+    }
+    else {
+      Serial.print("Failed: ");
+      Serial.println(client.state());
+      delay(3000);
+    }
+  }
+}
+
+void setup() {
+  Serial.begin(115200);
+
+  pinMode(greenPin, OUTPUT);
+  pinMode(yellowPin, OUTPUT);
+  pinMode(redPin, OUTPUT);
+
+  analogWriteRange(255);
+  analogWriteFreq(1000);
+
+  stage = 0;
+  brightness = 255;
+  setLights();
+
+  connectWiFi();
+
+  client.setServer(mqtt_server, mqtt_port);
+  client.setCallback(callback);
+}
+
+void loop() {
+  if (!client.connected()) {
+    reconnect();
+  }
+
+  client.loop();
+
+  int lightLevel = analogRead(photoPin);
+
+  Serial.print("Light level: ");
+  Serial.println(lightLevel);
+
+  String message = String(lightLevel);
+
+  client.publish(topic_data, message.c_str());
+
+  delay(1000);
+}
